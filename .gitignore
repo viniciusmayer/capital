@@ -6,5 +6,6 @@ venv/
 .pytest_cache/
 data/firestore_local/
 data/.session_secret
+client_secret_*.json
 *.xlsx
 .DS_Store
