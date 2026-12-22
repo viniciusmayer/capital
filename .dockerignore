@@ -8,12 +8,10 @@ __pycache__/
 data/
 .env
 .env.*
+client_secret_*.json
 *.xlsx
 tests/
 docker-compose.yml
-firebase.json
-.firebaserc
-firebase_public/
 firestore.rules
 README.md
 .DS_Store

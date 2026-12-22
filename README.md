@@ -52,7 +52,7 @@ docker compose up --build
 gcloud run deploy capital-web \
   --project annular-haven-371112 \
   --source . \
-  --region southamerica-east1 \
+  --region us-east1 \
   --allow-unauthenticated \
   --set-env-vars "GCP_PROJECT=annular-haven-371112,DB_BACKEND=firestore,DEV_AUTH_BYPASS=false,COOKIE_SECURE=true,ALLOWED_EMAILS=viniciusmayer@gmail.com,GOOGLE_CLIENT_ID=<SEU_CLIENT_ID>,SESSION_SECRET=<SEGREDO_ALEATORIO>"
 ```
