@@ -21,6 +21,7 @@ const EVENT_LABELS = {
   yearly_record_upserted: 'Histórico Anual Atualizado',
   manual_recompute: 'Recálculo Manual',
   workspace_updated: 'Configurações do Portfólio',
+  demo_seed: 'Carga de Demonstração',
   startup_bootstrap: 'Inicialização do Sistema',
 };
 

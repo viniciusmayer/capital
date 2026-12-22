@@ -14,6 +14,7 @@ import {
   formatBRL,
   formatMonth,
   formatPct,
+  isMonetaryHidden,
   nextMonth,
   parseMoneyExpression,
 } from '../format.js';
@@ -28,7 +29,7 @@ function monthlySubnavHtml(active) {
 }
 
 export async function renderMonthlyEntriesView(container, ctx) {
-  const { bundle, accountsData, refreshAll, navigate, toast, openAccountModal, params = {} } = ctx;
+  const { bundle, accountsData, refreshAll, navigate, toast, openAccountModal, toggleHideMonetaryValues, params = {} } = ctx;
   const monthlySeries = [...((bundle.monthly_series && bundle.monthly_series.items) || [])].reverse();
   const latestMonth = monthlySeries[0] ? monthlySeries[0].month : '';
 
@@ -357,16 +358,27 @@ export async function renderMonthlyEntriesView(container, ctx) {
         <div class="header-actions">
           <button type="button" class="btn btn-secondary" id="btn-editor-back">← Voltar à Lista</button>
           <input type="month" id="entry-month-picker" value="${escapeHtml(editMonth)}" aria-label="Selecionar mês" />
-          <button type="button" class="btn btn-secondary" id="btn-entry-copy-prev">Copiar Mês Anterior</button>
+          <button type="button" class="btn btn-secondary" id="btn-entry-copy-prev" ${isMonetaryHidden() ? 'disabled' : ''}>Copiar Mês Anterior</button>
           <button type="button" class="btn btn-secondary" id="btn-entry-add-account">+ Nova Conta</button>
         </div>
       </div>
+
+      ${
+        isMonetaryHidden()
+          ? `
+        <div class="privacy-editor-notice" role="status">
+          <span><strong>Valores monetários ocultos:</strong> desative o modo de privacidade para visualizar ou alterar saldos.</span>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-editor-reveal-values">Exibir valores para editar</button>
+        </div>
+      `
+          : ''
+      }
 
       <div class="entry-summary-bar" id="entry-summary-bar">
         <div class="entry-kpis">
           <div class="entry-kpi">
             <small id="entry-status-badge">Mês selecionado</small>
-            <strong class="tabular" id="entry-total-live">R$ 0,00</strong>
+            <strong class="tabular" id="entry-total-live">${formatBRL(0)}</strong>
           </div>
           <div class="entry-kpi">
             <small id="entry-prev-label">vs Mês Anterior</small>
@@ -380,7 +392,7 @@ export async function renderMonthlyEntriesView(container, ctx) {
 
         <div class="header-actions">
           <button type="button" class="btn btn-danger btn-sm hidden" id="btn-entry-delete">Remover Mês</button>
-          <button type="button" class="btn btn-primary" id="btn-entry-save">
+          <button type="button" class="btn btn-primary" id="btn-entry-save" ${isMonetaryHidden() ? 'disabled' : ''}>
             Salvar Mês e Recalcular Análises
           </button>
         </div>
@@ -518,14 +530,20 @@ export async function renderMonthlyEntriesView(container, ctx) {
               .map((a) => {
                 const val = currentEntries[a.id];
                 const prev = prevEntries[a.id];
-                const displayVal = val !== undefined && val !== null ? Number(val).toFixed(2).replace('.', ',') : '';
+                const masked = isMonetaryHidden();
+                const displayVal =
+                  val !== undefined && val !== null
+                    ? masked
+                      ? '•••••'
+                      : Number(val).toFixed(2).replace('.', ',')
+                    : '';
                 const diff = val !== undefined && val !== null && prev !== undefined ? Number(val) - Number(prev) : null;
                 const diffHtml =
                   diff === null || Math.abs(diff) < 0.01
                     ? '<span class="muted">—</span>'
                     : `<span class="${diff >= 0 ? 'positive' : 'negative'}">${formatBRL(diff, { signed: true })}</span>`;
-                const isNeg = val !== undefined && val !== null && Number(val) < 0;
-                const isChanged = val !== undefined && prev !== undefined && Math.abs(Number(val) - Number(prev)) > 0.009;
+                const isNeg = !masked && val !== undefined && val !== null && Number(val) < 0;
+                const isChanged = !masked && val !== undefined && prev !== undefined && Math.abs(Number(val) - Number(prev)) > 0.009;
                 return `
                   <div class="entry-row">
                     <div>
@@ -541,7 +559,8 @@ export async function renderMonthlyEntriesView(container, ctx) {
                         data-acct-id="${escapeHtml(a.id)}"
                         data-category="${escapeHtml(cat)}"
                         value="${displayVal}"
-                        placeholder="0,00"
+                        placeholder="${masked ? '•••••' : '0,00'}"
+                        ${masked ? 'disabled' : ''}
                         aria-label="Saldo de ${escapeHtml(a.label)}" />
                     </div>
                     <div class="tabular" style="text-align:right; font-size:12.5px;" data-diff-for="${escapeHtml(a.id)}">
@@ -614,6 +633,11 @@ export async function renderMonthlyEntriesView(container, ctx) {
           }
         });
       });
+    }
+
+    const revealBtn = container.querySelector('#btn-editor-reveal-values');
+    if (revealBtn && toggleHideMonetaryValues) {
+      revealBtn.addEventListener('click', () => toggleHideMonetaryValues(false));
     }
 
     container.querySelector('#btn-editor-back').addEventListener('click', () => {

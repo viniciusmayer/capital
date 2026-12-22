@@ -7,7 +7,7 @@
  */
 
 import { api } from './api.js';
-import { escapeHtml, formatMonth } from './format.js';
+import { escapeHtml, formatMonth, isMonetaryHidden, setHideMonetaryValues } from './format.js';
 import { renderHomeView } from './views/home.js';
 import { renderMonthlyEntriesView } from './views/monthly_entries.js';
 import { renderMonthlyAnalyticsView } from './views/monthly_analytics.js';
@@ -128,6 +128,57 @@ function showAuthScreen() {
   }
 }
 
+const EYE_OPEN_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`;
+const EYE_OFF_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>`;
+
+function syncWorkspaceIndicators() {
+  const ws = state.workspace || {};
+  const isDemo = Boolean(ws.is_demo);
+  const hideValues = Boolean(ws.hide_monetary_values);
+
+  setHideMonetaryValues(hideValues);
+
+  const demoBanner = document.getElementById('demo-banner');
+  if (demoBanner) demoBanner.classList.toggle('hidden', !isDemo);
+  const demoTag = document.getElementById('demo-topbar-tag');
+  if (demoTag) demoTag.classList.toggle('hidden', !isDemo);
+
+  const privBtn = document.getElementById('btn-toggle-privacy');
+  const privIcon = document.getElementById('privacy-toggle-icon');
+  const privLabel = document.getElementById('privacy-toggle-label');
+  if (privBtn && privIcon && privLabel) {
+    privBtn.classList.toggle('active', hideValues);
+    privBtn.setAttribute('aria-pressed', hideValues ? 'true' : 'false');
+    privIcon.innerHTML = hideValues ? EYE_OFF_SVG : EYE_OPEN_SVG;
+    privLabel.textContent = hideValues ? 'R$ ocultos' : 'Ocultar R$';
+    privBtn.title = hideValues
+      ? 'Valores monetários ocultos (clique para exibir novamente)'
+      : 'Ocultar valores monetários (modo apresentação)';
+  }
+}
+
+async function toggleHideMonetaryValues(nextValue = null) {
+  const target = nextValue === null ? !isMonetaryHidden() : Boolean(nextValue);
+  const privBtn = document.getElementById('btn-toggle-privacy');
+  if (privBtn) privBtn.disabled = true;
+  try {
+    const res = await api.updateWorkspace({ hide_monetary_values: target });
+    state.workspace = res.workspace;
+    syncWorkspaceIndicators();
+    toast(
+      target
+        ? 'Valores monetários ocultos (percentuais e gráficos seguem visíveis).'
+        : 'Valores monetários visíveis novamente.',
+      'success'
+    );
+    await navigate(state.route, state.routeParams);
+  } catch (err) {
+    toast(err.message || 'Erro ao atualizar privacidade do portfólio.', 'error');
+  } finally {
+    if (privBtn) privBtn.disabled = false;
+  }
+}
+
 function updateTopbarUser() {
   const u = state.user;
   if (!u) return;
@@ -150,6 +201,7 @@ function updateTopbarUser() {
     const parts = (u.name || u.email).split(/\s+/);
     initials.textContent = (parts[0][0] + (parts[1] ? parts[1][0] : '')).toUpperCase();
   }
+  syncWorkspaceIndicators();
 }
 
 function updatePipelinePill() {
@@ -193,6 +245,15 @@ function openWorkspaceSettingsModal(onSaved = null) {
             <label class="field-label" for="ws-birth-year">Ano de Nascimento (opcional)</label>
             <input type="number" id="ws-birth-year" min="1900" max="2025" style="width:100%;" value="${ws.birth_year ? escapeHtml(String(ws.birth_year)) : ''}" placeholder="Ex: 1990 (usado para calcular a coluna Idade na visão anual)" />
           </div>
+          <div class="form-full privacy-setting-box">
+            <label class="checkbox-row" style="font-weight:600;">
+              <input type="checkbox" id="ws-hide-monetary" ${ws.hide_monetary_values ? 'checked' : ''} />
+              Ocultar valores monetários (modo apresentação)
+            </label>
+            <p class="muted" style="margin:6px 0 0; font-size:12px;">
+              Substitui valores em <code>R$</code> por <code>R$ •••••</code> nos lançamentos mensais, anuais, cards e gráficos, mantendo percentuais, datas e proporções visíveis.
+            </p>
+          </div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" id="ws-cancel">Cancelar</button>
@@ -207,10 +268,12 @@ function openWorkspaceSettingsModal(onSaved = null) {
     e.preventDefault();
     const name = document.getElementById('ws-name').value.trim();
     const birthRaw = document.getElementById('ws-birth-year').value.trim();
+    const hideMonetary = document.getElementById('ws-hide-monetary').checked;
     const payload = {
       name,
       birth_year: birthRaw ? parseInt(birthRaw, 10) : null,
       clear_birth_year: !birthRaw,
+      hide_monetary_values: hideMonetary,
     };
     try {
       const res = await api.updateWorkspace(payload);
@@ -372,6 +435,7 @@ async function navigate(rawRoute, params = {}) {
     closeModal,
     openAccountModal,
     openWorkspaceSettingsModal,
+    toggleHideMonetaryValues,
     params,
   };
 
@@ -448,6 +512,9 @@ function bindGlobalEvents() {
   });
 
   document.getElementById('btn-pipeline-pill').addEventListener('click', () => navigate('system'));
+  document.getElementById('btn-toggle-privacy').addEventListener('click', () =>
+    toggleHideMonetaryValues()
+  );
   document.getElementById('btn-workspace-settings').addEventListener('click', () =>
     openWorkspaceSettingsModal()
   );
@@ -456,6 +523,11 @@ function bindGlobalEvents() {
     await api.logout();
     state.user = null;
     state.workspace = null;
+    setHideMonetaryValues(false);
+    const demoBanner = document.getElementById('demo-banner');
+    if (demoBanner) demoBanner.classList.add('hidden');
+    const demoTag = document.getElementById('demo-topbar-tag');
+    if (demoTag) demoTag.classList.add('hidden');
     document.title = 'Capital — Gestão Patrimonial';
     showAuthScreen();
     toast('Sessão encerrada.', 'success');

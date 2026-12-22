@@ -9,10 +9,10 @@
  */
 
 import { api } from '../api.js';
-import { escapeHtml, formatBRL, formatMonth, formatPct, parseMoneyExpression } from '../format.js';
+import { escapeHtml, formatBRL, formatMonth, formatPct, isMonetaryHidden, parseMoneyExpression } from '../format.js';
 
 export function renderAnnualEntriesView(container, ctx) {
-  const { bundle, refreshAll, navigate, toast, openModal, closeModal, params = {} } = ctx;
+  const { bundle, refreshAll, navigate, toast, openModal, closeModal, toggleHideMonetaryValues, params = {} } = ctx;
   const yearlyItems = ((bundle.yearly_series && bundle.yearly_series.items) || [])
     .filter((i) => !i.is_projection)
     .slice()
@@ -25,24 +25,39 @@ export function renderAnnualEntriesView(container, ctx) {
 
   function openAnnualModal(existing = null) {
     const isEdit = Boolean(existing);
+    const masked = isMonetaryHidden();
     const maxYear = yearlyItems.reduce((m, r) => Math.max(m, r.year), 2025);
     const defaultYear = isEdit ? existing.year : maxYear + 1;
+    const fmtInput = (v, fallback = '') => {
+      if (v === null || v === undefined) return fallback;
+      return masked ? '•••••' : Number(v).toFixed(2).replace('.', ',');
+    };
 
     openModal(
       isEdit ? `Editar Lançamento Anual — ${existing.year}` : 'Novo Lançamento Anual',
       `
+        ${
+          masked
+            ? `
+          <div class="privacy-editor-notice" style="margin-bottom:14px;" role="status">
+            <span><strong>Valores monetários ocultos:</strong> desative o modo privacidade para visualizar ou salvar valores em R$.</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-annual-reveal">Exibir valores</button>
+          </div>
+        `
+            : ''
+        }
         <form id="annual-entry-form">
           <div class="form-grid">
             <div>
               <label class="field-label" for="y-year">Ano *</label>
-              <input type="number" id="y-year" min="1990" max="2100" required style="width:100%;" value="${defaultYear}" ${isEdit ? 'readonly' : ''} />
+              <input type="number" id="y-year" min="1990" max="2100" required style="width:100%;" value="${defaultYear}" ${isEdit || masked ? 'readonly' : ''} />
             </div>
             <div>
               <label class="field-label" for="y-capital">Patrimônio Anual (R$) *</label>
-              <input type="text" id="y-capital" required style="width:100%; text-align:right;" value="${isEdit && existing.capital !== null ? Number(existing.capital).toFixed(2).replace('.', ',') : ''}" placeholder="Ex: 968511,60" />
+              <input type="text" id="y-capital" required style="width:100%; text-align:right;" value="${isEdit ? fmtInput(existing.capital) : ''}" placeholder="${masked ? '•••••' : 'Ex: 968511,60'}" ${masked ? 'disabled' : ''} />
             </div>
             ${
-              ov.current_net_worth
+              ov.current_net_worth && !masked
                 ? `
               <div class="form-full">
                 <button type="button" class="btn btn-secondary btn-sm" id="btn-fill-from-monthly">
@@ -54,28 +69,36 @@ export function renderAnnualEntriesView(container, ctx) {
             }
             <div>
               <label class="field-label" for="y-assets">Ativos Brutos (opcional)</label>
-              <input type="text" id="y-assets" style="width:100%; text-align:right;" value="${isEdit && existing.assets !== null && existing.assets !== undefined ? Number(existing.assets).toFixed(2).replace('.', ',') : ''}" placeholder="Opcional" />
+              <input type="text" id="y-assets" style="width:100%; text-align:right;" value="${isEdit ? fmtInput(existing.assets) : ''}" placeholder="${masked ? '•••••' : 'Opcional'}" ${masked ? 'disabled' : ''} />
             </div>
             <div>
               <label class="field-label" for="y-liab">Passivos / Dívidas (opcional)</label>
-              <input type="text" id="y-liab" style="width:100%; text-align:right;" value="${isEdit && existing.liabilities !== null && existing.liabilities !== undefined ? Number(existing.liabilities).toFixed(2).replace('.', ',') : ''}" placeholder="Ex: -20227,00" />
+              <input type="text" id="y-liab" style="width:100%; text-align:right;" value="${isEdit ? fmtInput(existing.liabilities) : ''}" placeholder="${masked ? '•••••' : 'Ex: -20227,00'}" ${masked ? 'disabled' : ''} />
             </div>
             <div class="form-full">
               <label class="field-label" for="y-adj">Ajuste de Base na Diferença Anual (opcional)</label>
-              <input type="text" id="y-adj" style="width:100%; text-align:right;" value="${isEdit && existing.adjustment ? Number(existing.adjustment).toFixed(2).replace('.', ',') : '0,00'}" placeholder="Ex: 200000,00" />
+              <input type="text" id="y-adj" style="width:100%; text-align:right;" value="${isEdit && existing.adjustment ? fmtInput(existing.adjustment) : masked ? '•••••' : '0,00'}" placeholder="${masked ? '•••••' : 'Ex: 200000,00'}" ${masked ? 'disabled' : ''} />
             </div>
             <div class="form-full">
               <label class="field-label" for="y-notes">Observações</label>
-              <input type="text" id="y-notes" style="width:100%;" value="${escapeHtml(isEdit ? existing.notes || '' : '')}" placeholder="Ex: Fechamento de ano, compra de imóvel, etc." />
+              <input type="text" id="y-notes" style="width:100%;" value="${escapeHtml(isEdit ? existing.notes || '' : '')}" placeholder="Ex: Fechamento de ano, compra de imóvel, etc." ${masked ? 'disabled' : ''} />
             </div>
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-secondary" id="y-cancel">Cancelar</button>
-            <button type="submit" class="btn btn-primary">${isEdit ? 'Salvar Alterações' : 'Incluir Lançamento Anual'}</button>
+            <button type="submit" class="btn btn-primary" ${masked ? 'disabled' : ''}>${isEdit ? 'Salvar Alterações' : 'Incluir Lançamento Anual'}</button>
           </div>
         </form>
       `
     );
+
+    const revealBtn = document.getElementById('btn-annual-reveal');
+    if (revealBtn && toggleHideMonetaryValues) {
+      revealBtn.addEventListener('click', async () => {
+        closeModal();
+        await toggleHideMonetaryValues(false);
+      });
+    }
 
     const fillBtn = document.getElementById('btn-fill-from-monthly');
     if (fillBtn) {

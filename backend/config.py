@@ -72,6 +72,12 @@ class Settings:
         .strip()
         .lower()
     )
+    demo_emails: list[str] = field(
+        default_factory=lambda: _parse_csv(
+            os.getenv("DEMO_EMAILS"),
+            default=["eleonorvinicius@gmail.com"],
+        )
+    )
     session_secret: str = field(
         default_factory=lambda: _resolve_session_secret(BASE_DIR / "data" / ".session_secret")
     )

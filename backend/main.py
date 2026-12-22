@@ -262,7 +262,7 @@ def create_app(
             reset_trace_context(trace_tokens)
 
     doc_store = store or create_document_store(active_cfg)
-    workspace_service = WorkspaceService(doc_store)
+    workspace_service = WorkspaceService(doc_store, cfg=active_cfg)
     auth_service = AuthService(active_cfg)
 
     app.state.settings = active_cfg

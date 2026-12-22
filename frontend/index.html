@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/css/styles.css?v=20261216" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=20261222" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -73,7 +73,10 @@
               <img src="/static/assets/oauth-logo-120x120-transparent.png" alt="" width="24" height="24" class="brand-logo-img" />
             </span>
             <span class="brand-text">
-              <strong>Capital</strong>
+              <span class="brand-title-row">
+                <strong>Capital</strong>
+                <span id="demo-topbar-tag" class="demo-tag hidden" title="Ambiente de demonstração com dados fictícios">DEMO</span>
+              </span>
               <small id="brand-workspace-name">Gestão Patrimonial</small>
             </span>
           </a>
@@ -128,12 +131,25 @@
               <span id="user-name" class="user-name">Usuário</span>
               <span id="user-email" class="user-email"></span>
             </div>
+            <button type="button" id="btn-toggle-privacy" class="btn btn-ghost btn-sm privacy-toggle-btn" title="Ocultar ou exibir valores monetários (configuração do portfólio)" aria-pressed="false">
+              <span id="privacy-toggle-icon" class="privacy-toggle-icon" aria-hidden="true"></span>
+              <span id="privacy-toggle-label">Ocultar R$</span>
+            </button>
             <button type="button" id="btn-workspace-settings" class="btn btn-ghost btn-sm" title="Configurações do portfólio">Portfólio</button>
             <button type="button" id="btn-logout" class="btn btn-ghost btn-sm" title="Sair">Sair</button>
           </div>
         </div>
       </div>
     </header>
+
+    <div id="demo-banner" class="demo-banner hidden" role="status" aria-live="polite">
+      <div class="demo-banner-inner">
+        <span class="demo-tag">DEMONSTRAÇÃO</span>
+        <span>
+          <strong>Usuário de demonstração:</strong> as contas, os saldos e os históricos exibidos neste portfólio são fictícios e não representam dados reais.
+        </span>
+      </div>
+    </div>
 
     <main id="main-content" class="main-content" aria-live="polite">
       <div class="loading-state">
@@ -157,6 +173,6 @@
   <!-- Toast Container -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="/static/js/app.js?v=20261216"></script>
+  <script type="module" src="/static/js/app.js?v=20261222"></script>
 </body>
 </html>

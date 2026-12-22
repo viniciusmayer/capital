@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from backend.config import Settings, settings
 from backend.db.base import DocumentStore
 from backend.models import UserInfo, WorkspaceUpdate
 from backend.services.analytics_engine import AnalyticsEngine
@@ -36,8 +37,19 @@ def _default_workspace_name(user: UserInfo) -> str:
 class WorkspaceService:
     """Manages per-user personal workspaces on top of root DocumentStore."""
 
-    def __init__(self, root_store: DocumentStore) -> None:
+    def __init__(self, root_store: DocumentStore, cfg: Settings | None = None) -> None:
         self.root_store = root_store
+        self.cfg = cfg or settings
+
+    def _is_demo_email(self, email: str) -> bool:
+        normalized = email.strip().lower()
+        return bool(normalized) and normalized in self.cfg.demo_emails
+
+    def _normalize_workspace(self, ws: dict[str, Any], email: str = "") -> dict[str, Any]:
+        owner_email = str(ws.get("owner_email") or email or "").strip().lower()
+        ws["hide_monetary_values"] = bool(ws.get("hide_monetary_values", False))
+        ws["is_demo"] = bool(ws.get("is_demo", False) or self._is_demo_email(owner_email))
+        return ws
 
     def _set_owner_index(self, email: str, workspace_id: str) -> None:
         normalized = email.strip().lower()
@@ -94,18 +106,22 @@ class WorkspaceService:
                 migrated["owner_user_id"] = user.id
                 migrated["owner_email"] = email
                 migrated["updated_at"] = now
+                self._normalize_workspace(migrated, email)
                 self.root_store.set_doc(COL_WORKSPACES, migrated["id"], migrated)
                 ws_doc = migrated
 
         if ws_doc is None:
             ws_id = f"ws_{uuid.uuid4().hex[:12]}"
+            is_demo = self._is_demo_email(email)
             ws_doc = {
                 "id": ws_id,
-                "name": _default_workspace_name(user),
+                "name": "Portfólio Demo" if is_demo else _default_workspace_name(user),
                 "owner_user_id": user.id,
                 "owner_email": email,
                 "birth_year": None,
                 "currency": "BRL",
+                "hide_monetary_values": False,
+                "is_demo": is_demo,
                 "members": {
                     email: {
                         "role": "owner",
@@ -121,6 +137,7 @@ class WorkspaceService:
             scoped = self.root_store.for_workspace(ws_id)
             AnalyticsEngine(scoped, birth_year=None).ensure_materialized()
         else:
+            self._normalize_workspace(ws_doc, email)
             self._set_owner_index(email, ws_doc["id"])
 
         new_user_doc = {
@@ -142,9 +159,9 @@ class WorkspaceService:
         if user.workspace_id:
             ws = self.root_store.get_doc(COL_WORKSPACES, user.workspace_id)
             if ws and self._user_owns_workspace(user, ws):
-                return ws
+                return self._normalize_workspace(ws, user.email)
         _, ws = self.ensure_user_and_workspace(user)
-        return ws
+        return self._normalize_workspace(ws, user.email)
 
     def update_workspace(
         self, user: UserInfo, payload: WorkspaceUpdate
@@ -160,7 +177,10 @@ class WorkspaceService:
             ws["birth_year"] = int(payload.birth_year)
         if payload.currency is not None:
             ws["currency"] = payload.currency.strip().upper() or "BRL"
+        if payload.hide_monetary_values is not None:
+            ws["hide_monetary_values"] = bool(payload.hide_monetary_values)
 
+        self._normalize_workspace(ws, user.email)
         ws["updated_at"] = _utc_now_iso()
         self.root_store.set_doc(COL_WORKSPACES, ws["id"], ws)
 

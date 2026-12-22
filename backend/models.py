@@ -162,6 +162,7 @@ class WorkspaceUpdate(BaseModel):
     birth_year: int | None = Field(None, ge=1900, le=2025)
     clear_birth_year: bool = False
     currency: str | None = Field(None, min_length=3, max_length=6)
+    hide_monetary_values: bool | None = None
 
 
 class AnalyticsRunRecord(BaseModel):

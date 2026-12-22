@@ -20,8 +20,19 @@ const MONTHS_PT = [
   'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez',
 ];
 
-export function formatBRL(value, { signed = false, compact = false } = {}) {
+let _hideMonetaryValues = false;
+
+export function setHideMonetaryValues(hidden) {
+  _hideMonetaryValues = Boolean(hidden);
+}
+
+export function isMonetaryHidden() {
+  return _hideMonetaryValues;
+}
+
+export function formatBRL(value, { signed = false, compact = false, allowMask = true } = {}) {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return '—';
+  if (allowMask && _hideMonetaryValues) return 'R$ •••••';
   const num = Number(value);
   const absFormatted = (compact ? BRL_COMPACT : BRL_FULL).format(Math.abs(num));
   if (num < 0) return `-${absFormatted}`;
@@ -29,8 +40,9 @@ export function formatBRL(value, { signed = false, compact = false } = {}) {
   return absFormatted;
 }
 
-export function formatShortBRL(value) {
-  if (value === null || value === undefined) return '—';
+export function formatShortBRL(value, { allowMask = true } = {}) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return '—';
+  if (allowMask && _hideMonetaryValues) return 'R$ •••';
   const num = Number(value);
   const abs = Math.abs(num);
   const sign = num < 0 ? '-' : '';
