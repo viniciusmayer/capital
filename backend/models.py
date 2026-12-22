@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field, field_validator
 
 
 MAX_SNAPSHOT_ENTRIES = 300
+ACCOUNT_ID_PATTERN = r"^[a-zA-Z0-9_-]{1,120}$"
+_ACCOUNT_ID_RE = re.compile(ACCOUNT_ID_PATTERN)
 
 
 def _ensure_finite(v: float | None) -> float | None:
@@ -107,14 +109,14 @@ class MonthlySnapshotUpsert(BaseModel):
         if len(v) > MAX_SNAPSHOT_ENTRIES:
             raise ValueError(f"Um mês pode conter no máximo {MAX_SNAPSHOT_ENTRIES} contas.")
         for k, val in v.items():
-            if not k or len(k) > 120:
+            if not k or not _ACCOUNT_ID_RE.fullmatch(k):
                 raise ValueError("Identificador de conta inválido em entries.")
             _ensure_finite(val)
         return v
 
 
 class SingleBalancePatch(BaseModel):
-    account_id: str = Field(..., min_length=1, max_length=120)
+    account_id: str = Field(..., min_length=1, max_length=120, pattern=ACCOUNT_ID_PATTERN)
     value: float | None = Field(
         None, description="New balance value; pass null to remove entry from this month"
     )
@@ -155,6 +157,7 @@ class UserInfo(BaseModel):
     picture: str = ""
     auth_provider: Literal["google", "dev"] = "google"
     workspace_id: str = ""
+    session_version: int = 1
 
 
 class WorkspaceUpdate(BaseModel):

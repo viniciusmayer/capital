@@ -53,18 +53,24 @@ CONTENT_SECURITY_POLICY = "; ".join(
 )
 
 _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-_RATE_LIMIT_RULES: dict[str, tuple[int, int]] = {
-    "/api/auth/google": (20, 60),
-    "/api/auth/dev-login": (20, 60),
-    "/api/data/import/xlsx": (10, 60),
-    "/api/analytics/recompute": (10, 60),
+_RATE_LIMIT_RULES: dict[tuple[str, str], tuple[int, int]] = {
+    ("POST", "/api/auth/google"): (20, 60),
+    ("POST", "/api/auth/dev-login"): (20, 60),
+    ("POST", "/api/data/import/xlsx"): (10, 60),
+    ("POST", "/api/analytics/recompute"): (10, 60),
+    ("GET", "/api/data/export/json"): (15, 60),
+    ("GET", "/api/data/export/csv"): (15, 60),
 }
+_GENERAL_API_MUTATION_RATE_LIMIT: tuple[int, int] = (60, 60)
 
 
 def _client_ip(request: Request) -> str:
+    """Resolve client IP safely behind Google Cloud Run (Google Frontend appends the real IP last)."""
     xff = request.headers.get("x-forwarded-for", "").strip()
     if xff:
-        return xff.split(",")[0].strip()
+        parts = [p.strip() for p in xff.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
     return request.client.host if request.client else "unknown"
 
 
@@ -128,27 +134,50 @@ def create_app(
         t0 = time.perf_counter()
 
         try:
-            # 1. Rate limiting on authentication & expensive endpoints
-            if active_cfg.rate_limit_enabled and method == "POST" and path in _RATE_LIMIT_RULES:
-                limit, window = _RATE_LIMIT_RULES[path]
-                allowed, retry_after = rate_limiter.allow(
-                    f"{path}:{_client_ip(request)}", limit=limit, window_seconds=window
-                )
-                if not allowed:
-                    log_event(
-                        FRONT_LOGGER,
-                        logging.WARNING,
-                        "security.rate_limited",
-                        "Rate limit exceeded",
-                        method=method,
-                        path=path,
-                        retry_after=retry_after,
+            # 1. Rate limiting on auth, exports, expensive endpoints, and all API mutations
+            if active_cfg.rate_limit_enabled and path.startswith("/api/"):
+                client_ip = _client_ip(request)
+                rule = _RATE_LIMIT_RULES.get((method, path))
+                if rule is not None:
+                    limit, window = rule
+                    allowed, retry_after = rate_limiter.allow(
+                        f"{method}:{path}:{client_ip}", limit=limit, window_seconds=window
                     )
-                    return JSONResponse(
-                        status_code=429,
-                        content={"detail": "Muitas requisições. Aguarde alguns instantes e tente novamente."},
-                        headers={"Retry-After": str(retry_after)},
+                    if not allowed:
+                        log_event(
+                            FRONT_LOGGER,
+                            logging.WARNING,
+                            "security.rate_limited",
+                            "Rate limit exceeded",
+                            method=method,
+                            path=path,
+                            retry_after=retry_after,
+                        )
+                        return JSONResponse(
+                            status_code=429,
+                            content={"detail": "Muitas requisições. Aguarde alguns instantes e tente novamente."},
+                            headers={"Retry-After": str(retry_after)},
+                        )
+                elif method in _MUTATING_METHODS:
+                    limit, window = _GENERAL_API_MUTATION_RATE_LIMIT
+                    allowed, retry_after = rate_limiter.allow(
+                        f"api_mutation:{client_ip}", limit=limit, window_seconds=window
                     )
+                    if not allowed:
+                        log_event(
+                            FRONT_LOGGER,
+                            logging.WARNING,
+                            "security.rate_limited",
+                            "General API mutation rate limit exceeded",
+                            method=method,
+                            path=path,
+                            retry_after=retry_after,
+                        )
+                        return JSONResponse(
+                            status_code=429,
+                            content={"detail": "Muitas requisições. Aguarde alguns instantes e tente novamente."},
+                            headers={"Retry-After": str(retry_after)},
+                        )
 
             # 2. CSRF defense-in-depth on mutating API endpoints
             if path.startswith("/api/") and method in _MUTATING_METHODS:

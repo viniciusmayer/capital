@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Path
 
 from backend.api.deps import get_portfolio, require_auth
 from backend.models import MonthlySnapshotUpsert, SingleBalancePatch, UserInfo, YearlyRecordUpsert
@@ -91,8 +91,8 @@ def delete_snapshot(
 
 @router.put("/yearly/{year}")
 def upsert_yearly_record(
-    year: int,
     payload: YearlyRecordUpsert,
+    year: int = Path(..., ge=1990, le=2100),
     user: UserInfo = Depends(require_auth),
     portfolio: PortfolioService = Depends(get_portfolio),
 ):

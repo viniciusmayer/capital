@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 
 from backend.api.deps import get_portfolio, require_auth
-from backend.models import ACCOUNT_CATEGORIES, AccountCreate, AccountUpdate, UserInfo
+from backend.models import ACCOUNT_CATEGORIES, ACCOUNT_ID_PATTERN, AccountCreate, AccountUpdate, UserInfo
 from backend.services.portfolio_service import PortfolioService
 
 
@@ -36,8 +36,8 @@ def create_account(
 
 @router.patch("/{account_id}")
 def update_account(
-    account_id: str,
     payload: AccountUpdate,
+    account_id: str = Path(..., pattern=ACCOUNT_ID_PATTERN),
     user: UserInfo = Depends(require_auth),
     portfolio: PortfolioService = Depends(get_portfolio),
 ):
@@ -49,7 +49,7 @@ def update_account(
 
 @router.delete("/{account_id}")
 def delete_account(
-    account_id: str,
+    account_id: str = Path(..., pattern=ACCOUNT_ID_PATTERN),
     user: UserInfo = Depends(require_auth),
     portfolio: PortfolioService = Depends(get_portfolio),
 ):

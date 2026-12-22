@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request, status
 
 from backend.db.base import DocumentStore
+from backend.logging_config import log_event
 from backend.models import UserInfo
 from backend.services.analytics_engine import AnalyticsEngine
 from backend.services.auth_service import AuthService
 from backend.services.portfolio_service import PortfolioService
 from backend.services.workspace_service import WorkspaceService
+
+
+logger = logging.getLogger(__name__)
 
 
 def get_root_store(request: Request) -> DocumentStore:
@@ -26,9 +31,38 @@ def get_auth(request: Request) -> AuthService:
     return request.app.state.auth
 
 
+def resolve_valid_user(
+    request: Request,
+    auth: AuthService,
+    ws_service: WorkspaceService,
+) -> UserInfo | None:
+    """Resolve authenticated user and enforce server-side session_version revocation."""
+    user = auth.get_current_user(request)
+    if user is None:
+        return None
+    current_sv = ws_service.get_session_version(user.id)
+    if int(user.session_version) < current_sv:
+        log_event(
+            logger,
+            logging.WARNING,
+            "auth.session_revoked",
+            "Rejected revoked session token",
+            user_id=user.id,
+        )
+        return None
+    return user
+
+
 def require_auth(request: Request) -> UserInfo:
     auth: AuthService = request.app.state.auth
-    return auth.require_user(request)
+    ws_service: WorkspaceService = request.app.state.workspaces
+    user = resolve_valid_user(request, auth, ws_service)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Autenticação necessária. Entre com sua conta Google.",
+        )
+    return user
 
 
 def get_active_workspace(

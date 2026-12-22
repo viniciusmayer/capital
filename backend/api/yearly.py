@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from backend.api.deps import get_portfolio, require_auth
 from backend.models import UserInfo, YearlyRecordUpsert
@@ -39,7 +39,7 @@ def list_yearly_records(
 
 @router.get("/{year}")
 def get_yearly_record(
-    year: int,
+    year: int = Path(..., ge=1990, le=2100),
     _user: UserInfo = Depends(require_auth),
     portfolio: PortfolioService = Depends(get_portfolio),
 ):
@@ -51,8 +51,8 @@ def get_yearly_record(
 
 @router.put("/{year}")
 def upsert_yearly_record(
-    year: int,
     payload: YearlyRecordUpsert,
+    year: int = Path(..., ge=1990, le=2100),
     user: UserInfo = Depends(require_auth),
     portfolio: PortfolioService = Depends(get_portfolio),
 ):
@@ -64,7 +64,7 @@ def upsert_yearly_record(
 
 @router.delete("/{year}")
 def delete_yearly_record(
-    year: int,
+    year: int = Path(..., ge=1990, le=2100),
     user: UserInfo = Depends(require_auth),
     portfolio: PortfolioService = Depends(get_portfolio),
 ):

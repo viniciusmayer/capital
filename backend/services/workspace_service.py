@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -37,9 +39,51 @@ def _default_workspace_name(user: UserInfo) -> str:
 class WorkspaceService:
     """Manages per-user personal workspaces on top of root DocumentStore."""
 
-    def __init__(self, root_store: DocumentStore, cfg: Settings | None = None) -> None:
+    def __init__(
+        self,
+        root_store: DocumentStore,
+        cfg: Settings | None = None,
+        session_version_cache_ttl: float = 15.0,
+    ) -> None:
         self.root_store = root_store
         self.cfg = cfg or settings
+        self._sv_lock = threading.Lock()
+        self._sv_cache: dict[str, tuple[int, float]] = {}
+        self._sv_cache_ttl = float(session_version_cache_ttl)
+
+    def get_session_version(self, user_id: str) -> int:
+        if not user_id:
+            return 1
+        now = time.monotonic()
+        with self._sv_lock:
+            cached = self._sv_cache.get(user_id)
+            if cached is not None and (now - cached[1]) < self._sv_cache_ttl:
+                return cached[0]
+        user_doc = self.root_store.get_doc(COL_USERS, user_id)
+        version = int(user_doc.get("session_version", 1)) if user_doc else 1
+        with self._sv_lock:
+            self._sv_cache[user_id] = (version, time.monotonic())
+        return version
+
+    def revoke_user_sessions(self, user: UserInfo) -> int:
+        """Increment user's server-side session_version, invalidating all prior session tokens."""
+        now_iso = _utc_now_iso()
+        user_doc = self.root_store.get_doc(COL_USERS, user.id) or {
+            "id": user.id,
+            "email": user.email.strip().lower(),
+            "name": user.name,
+            "picture": user.picture,
+            "auth_provider": user.auth_provider,
+            "created_at": now_iso,
+        }
+        current_version = int(user_doc.get("session_version", 1))
+        new_version = max(current_version, int(user.session_version)) + 1
+        user_doc["session_version"] = new_version
+        user_doc["last_logout_at"] = now_iso
+        self.root_store.set_doc(COL_USERS, user.id, user_doc)
+        with self._sv_lock:
+            self._sv_cache[user.id] = (new_version, time.monotonic())
+        return new_version
 
     def _is_demo_email(self, email: str) -> bool:
         normalized = email.strip().lower()
@@ -140,6 +184,7 @@ class WorkspaceService:
             self._normalize_workspace(ws_doc, email)
             self._set_owner_index(email, ws_doc["id"])
 
+        session_version = int(user_doc.get("session_version", 1)) if user_doc else 1
         new_user_doc = {
             "id": user.id,
             "email": email,
@@ -148,10 +193,13 @@ class WorkspaceService:
             "auth_provider": user.auth_provider,
             "default_workspace_id": ws_doc["id"],
             "workspace_ids": [ws_doc["id"]],
+            "session_version": session_version,
             "created_at": user_doc.get("created_at", now) if user_doc else now,
             "last_login_at": now,
         }
         self.root_store.set_doc(COL_USERS, user.id, new_user_doc)
+        with self._sv_lock:
+            self._sv_cache[user.id] = (session_version, time.monotonic())
         return new_user_doc, ws_doc
 
     def get_active_workspace(self, user: UserInfo) -> dict[str, Any]:

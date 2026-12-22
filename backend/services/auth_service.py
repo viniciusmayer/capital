@@ -269,6 +269,7 @@ class AuthService:
             "uid": user.id or _dev_user_id(user.email),
             "sub": user.email,
             "wid": user.workspace_id,
+            "sv": int(user.session_version),
             "name": user.name,
             "picture": user.picture,
             "provider": user.auth_provider,
@@ -309,6 +310,7 @@ class AuthService:
                 return None
             uid = str(payload.get("uid") or _dev_user_id(email))
             wid = str(payload.get("wid") or "")
+            sv = int(payload.get("sv", 1))
             return UserInfo(
                 id=uid,
                 email=email,
@@ -316,6 +318,7 @@ class AuthService:
                 picture=str(payload.get("picture") or ""),
                 auth_provider="google" if payload.get("provider") == "google" else "dev",
                 workspace_id=wid,
+                session_version=sv,
             )
         except Exception:
             return None

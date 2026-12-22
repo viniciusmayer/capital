@@ -6,7 +6,13 @@ import logging
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from backend.api.deps import get_auth, get_root_store, get_workspace_service
+from backend.api.deps import (
+    get_auth,
+    get_root_store,
+    get_workspace_service,
+    require_auth,
+    resolve_valid_user,
+)
 from backend.db.base import DocumentStore
 from backend.logging_config import log_event
 from backend.models import DevLoginRequest, GoogleAuthRequest
@@ -41,7 +47,7 @@ def auth_config(
     store: DocumentStore = Depends(get_root_store),
     ws_service: WorkspaceService = Depends(get_workspace_service),
 ):
-    user = auth.get_current_user(request)
+    user = resolve_valid_user(request, auth, ws_service)
     workspace = ws_service.get_active_workspace(user) if user else None
     dev_email = ""
     if auth.cfg.dev_auth_bypass:
@@ -68,11 +74,9 @@ def auth_config(
 
 @router.get("/me")
 def me(
-    request: Request,
-    auth: AuthService = Depends(get_auth),
+    user: UserInfo = Depends(require_auth),
     ws_service: WorkspaceService = Depends(get_workspace_service),
 ):
-    user = auth.require_user(request)
     workspace = ws_service.get_active_workspace(user)
     return {"user": user.model_dump(), "workspace": workspace}
 
@@ -85,8 +89,13 @@ def login_with_google(
     ws_service: WorkspaceService = Depends(get_workspace_service),
 ):
     user = auth.verify_google_id_token(payload.credential)
-    _, workspace = ws_service.ensure_user_and_workspace(user)
-    user = user.model_copy(update={"workspace_id": workspace["id"]})
+    user_doc, workspace = ws_service.ensure_user_and_workspace(user)
+    user = user.model_copy(
+        update={
+            "workspace_id": workspace["id"],
+            "session_version": int(user_doc.get("session_version", 1)),
+        }
+    )
     token = auth.create_session_token(user)
     _set_session_cookie(response, token, auth)
     log_event(
@@ -109,8 +118,13 @@ def dev_login(
     ws_service: WorkspaceService = Depends(get_workspace_service),
 ):
     user = auth.create_dev_user(email=payload.email, name=payload.name)
-    _, workspace = ws_service.ensure_user_and_workspace(user)
-    user = user.model_copy(update={"workspace_id": workspace["id"]})
+    user_doc, workspace = ws_service.ensure_user_and_workspace(user)
+    user = user.model_copy(
+        update={
+            "workspace_id": workspace["id"],
+            "session_version": int(user_doc.get("session_version", 1)),
+        }
+    )
     token = auth.create_session_token(user)
     _set_session_cookie(response, token, auth)
     log_event(
@@ -126,8 +140,24 @@ def dev_login(
 
 
 @router.post("/logout")
-def logout(response: Response):
+def logout(
+    request: Request,
+    response: Response,
+    auth: AuthService = Depends(get_auth),
+    ws_service: WorkspaceService = Depends(get_workspace_service),
+):
+    user = resolve_valid_user(request, auth, ws_service)
+    new_sv: int | None = None
+    if user is not None:
+        new_sv = ws_service.revoke_user_sessions(user)
     response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
     response.delete_cookie(key=LEGACY_SESSION_COOKIE_NAME, path="/")
-    log_event(logger, logging.INFO, "auth.logout", "User session cleared")
+    log_event(
+        logger,
+        logging.INFO,
+        "auth.logout",
+        "User session revoked and cleared",
+        user_id=user.id if user else None,
+        session_version=new_sv,
+    )
     return {"ok": True}

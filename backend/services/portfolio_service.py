@@ -49,6 +49,8 @@ def build_account_label(institution: str, account_type: str = "") -> str:
 
 
 MAX_ACCOUNTS_PER_WORKSPACE = 300
+MAX_SNAPSHOTS_PER_WORKSPACE = 600
+MAX_YEARLY_RECORDS_PER_WORKSPACE = 150
 
 
 class PortfolioService:
@@ -173,6 +175,11 @@ class PortfolioService:
         self, payload: MonthlySnapshotUpsert, actor: str = "user"
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         existing = self.store.get_doc(COL_SNAPSHOTS, payload.month)
+        if existing is None and len(self.store.list_docs(COL_SNAPSHOTS)) >= MAX_SNAPSHOTS_PER_WORKSPACE:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Limite máximo de {MAX_SNAPSHOTS_PER_WORKSPACE} meses por portfólio atingido.",
+            )
         now = _utc_now_iso()
         clean_entries = {
             k: round(float(v), 2)
@@ -204,6 +211,11 @@ class PortfolioService:
         self, month: str, payload: SingleBalancePatch, actor: str = "user"
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         existing = self.store.get_doc(COL_SNAPSHOTS, month)
+        if existing is None and len(self.store.list_docs(COL_SNAPSHOTS)) >= MAX_SNAPSHOTS_PER_WORKSPACE:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Limite máximo de {MAX_SNAPSHOTS_PER_WORKSPACE} meses por portfólio atingido.",
+            )
         now = _utc_now_iso()
         entries = dict(existing.get("entries", {})) if existing else {}
         if payload.value is None:
@@ -259,6 +271,14 @@ class PortfolioService:
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         doc_id = str(payload.year)
         existing = self.store.get_doc(COL_YEARLY, doc_id)
+        if (
+            existing is None
+            and len(self.store.list_docs(COL_YEARLY)) >= MAX_YEARLY_RECORDS_PER_WORKSPACE
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Limite máximo de {MAX_YEARLY_RECORDS_PER_WORKSPACE} registros anuais por portfólio atingido.",
+            )
         now = _utc_now_iso()
         doc = {
             "id": doc_id,
