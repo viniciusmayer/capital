@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from fastapi import HTTPException, Request, status
 
 from backend.config import Settings, settings
+from backend.logging_config import log_event
 from backend.models import UserInfo
 
 
@@ -144,7 +145,14 @@ class AuthService:
         except HTTPException:
             raise
         except Exception as exc:
-            logger.warning("Google ID token cryptographic verification failed: %s", exc)
+            log_event(
+                logger,
+                logging.WARNING,
+                "auth.login_failed",
+                "Google ID token cryptographic verification failed",
+                reason="invalid_signature",
+                error_type=type(exc).__name__,
+            )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Falha na verificação do token Google. Tente entrar novamente.",
@@ -152,21 +160,49 @@ class AuthService:
 
         now = time.time()
         if claims.get("iss") not in GOOGLE_ISSUERS:
+            log_event(
+                logger,
+                logging.WARNING,
+                "auth.login_failed",
+                "Google ID token rejected due to invalid issuer",
+                reason="invalid_issuer",
+            )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Emissor (iss) do token Google inválido.",
             )
         if claims.get("aud") != self.cfg.google_client_id:
+            log_event(
+                logger,
+                logging.WARNING,
+                "auth.login_failed",
+                "Google ID token rejected due to audience mismatch",
+                reason="invalid_audience",
+            )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Audiência (aud) do token Google não corresponde ao GOOGLE_CLIENT_ID.",
             )
         if float(claims.get("exp", 0)) < now - 30:
+            log_event(
+                logger,
+                logging.WARNING,
+                "auth.login_failed",
+                "Google ID token expired",
+                reason="token_expired",
+            )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Token Google expirado. Faça login novamente.",
             )
         if not claims.get("email_verified"):
+            log_event(
+                logger,
+                logging.WARNING,
+                "auth.login_failed",
+                "Google account email not verified",
+                reason="unverified_email",
+            )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="O e-mail da conta Google não está verificado.",
@@ -174,6 +210,13 @@ class AuthService:
 
         email = str(claims.get("email", "")).strip().lower()
         if not email or not self.is_email_allowed(email):
+            log_event(
+                logger,
+                logging.WARNING,
+                "auth.login_failed",
+                "Google account denied by access allowlist",
+                reason="not_allowed",
+            )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"A conta {email} não está autorizada a acessar esta aplicação.",

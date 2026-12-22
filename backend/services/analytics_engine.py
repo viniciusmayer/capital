@@ -12,6 +12,7 @@ Every mutation automatically triggers `AnalyticsEngine.recompute(...)`.
 
 from __future__ import annotations
 
+import logging
 import math
 import statistics
 import time
@@ -21,6 +22,10 @@ from typing import Any
 
 from backend.config import settings
 from backend.db.base import DocumentStore
+from backend.logging_config import log_event
+
+
+logger = logging.getLogger(__name__)
 
 
 COL_ACCOUNTS = "accounts"
@@ -194,6 +199,20 @@ class AnalyticsEngine:
                 },
                 "pipeline_meta": pipeline_meta,
             },
+        )
+        total_duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        log_event(
+            logger,
+            logging.INFO,
+            "analytics.recomputed",
+            f"Analytics recomputed ({trigger_event}) in {total_duration_ms}ms",
+            run_id=run_id,
+            trigger_event=trigger_event,
+            compute_ms=duration_ms,
+            duration_ms=total_duration_ms,
+            months_processed=len(monthly_series),
+            accounts_processed=len(accounts_by_id),
+            yearly_records_processed=run_record["yearly_records_processed"],
         )
         return run_record
 

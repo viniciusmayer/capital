@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, Request, Response
 
 from backend.api.deps import get_auth, get_root_store, get_workspace_service
 from backend.db.base import DocumentStore
+from backend.logging_config import log_event
 from backend.models import DevLoginRequest, GoogleAuthRequest
 from backend.services.auth_service import (
     AuthService,
@@ -16,6 +19,7 @@ from backend.services.workspace_service import WorkspaceService
 
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+logger = logging.getLogger(__name__)
 
 
 def _set_session_cookie(response: Response, token: str, auth: AuthService) -> None:
@@ -85,6 +89,15 @@ def login_with_google(
     user = user.model_copy(update={"workspace_id": workspace["id"]})
     token = auth.create_session_token(user)
     _set_session_cookie(response, token, auth)
+    log_event(
+        logger,
+        logging.INFO,
+        "auth.login_success",
+        "User authenticated with Google",
+        provider="google",
+        user_id=user.id,
+        workspace_id=workspace["id"],
+    )
     return {"ok": True, "user": user.model_dump(), "workspace": workspace}
 
 
@@ -100,6 +113,15 @@ def dev_login(
     user = user.model_copy(update={"workspace_id": workspace["id"]})
     token = auth.create_session_token(user)
     _set_session_cookie(response, token, auth)
+    log_event(
+        logger,
+        logging.INFO,
+        "auth.login_success",
+        "User authenticated with dev bypass",
+        provider="dev",
+        user_id=user.id,
+        workspace_id=workspace["id"],
+    )
     return {"ok": True, "user": user.model_dump(), "workspace": workspace}
 
 
@@ -107,4 +129,5 @@ def dev_login(
 def logout(response: Response):
     response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
     response.delete_cookie(key=LEGACY_SESSION_COOKIE_NAME, path="/")
+    log_event(logger, logging.INFO, "auth.logout", "User session cleared")
     return {"ok": True}

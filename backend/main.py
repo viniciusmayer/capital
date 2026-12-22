@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import logging
 from pathlib import Path
+import time
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
@@ -15,6 +17,13 @@ from backend.api import accounts, analytics, auth, import_export, snapshots, wor
 from backend.config import BASE_DIR, Settings, settings
 from backend.db import create_document_store
 from backend.db.base import DocumentStore
+from backend.logging_config import (
+    bind_trace_context,
+    configure_logging,
+    log_event,
+    parse_cloud_trace_context,
+    reset_trace_context,
+)
 from backend.services.auth_service import (
     AuthService,
     LEGACY_SESSION_COOKIE_NAME,
@@ -24,6 +33,7 @@ from backend.services.rate_limiter import SlidingWindowRateLimiter
 from backend.services.workspace_service import WorkspaceService
 
 
+FRONT_LOGGER = logging.getLogger("backend.main")
 FRONTEND_DIR = BASE_DIR / "frontend"
 
 CONTENT_SECURITY_POLICY = "; ".join(
@@ -72,6 +82,10 @@ def create_app(
     store: DocumentStore | None = None,
 ) -> FastAPI:
     active_cfg = cfg or settings
+    configure_logging(
+        is_cloud_run=active_cfg.is_cloud_run,
+        gcp_project=active_cfg.gcp_project,
+    )
     active_cfg.validate_production()
 
     @asynccontextmanager
@@ -107,66 +121,145 @@ def create_app(
     async def security_and_protection_middleware(request: Request, call_next):
         path = request.url.path
         method = request.method.upper()
+        trace_id, span_id = parse_cloud_trace_context(
+            request.headers.get("x-cloud-trace-context")
+        )
+        trace_tokens = bind_trace_context(trace_id, span_id)
+        t0 = time.perf_counter()
 
-        # 1. Rate limiting on authentication & expensive endpoints
-        if active_cfg.rate_limit_enabled and method == "POST" and path in _RATE_LIMIT_RULES:
-            limit, window = _RATE_LIMIT_RULES[path]
-            allowed, retry_after = rate_limiter.allow(
-                f"{path}:{_client_ip(request)}", limit=limit, window_seconds=window
-            )
-            if not allowed:
-                return JSONResponse(
-                    status_code=429,
-                    content={"detail": "Muitas requisições. Aguarde alguns instantes e tente novamente."},
-                    headers={"Retry-After": str(retry_after)},
+        try:
+            # 1. Rate limiting on authentication & expensive endpoints
+            if active_cfg.rate_limit_enabled and method == "POST" and path in _RATE_LIMIT_RULES:
+                limit, window = _RATE_LIMIT_RULES[path]
+                allowed, retry_after = rate_limiter.allow(
+                    f"{path}:{_client_ip(request)}", limit=limit, window_seconds=window
                 )
-
-        # 2. CSRF defense-in-depth on mutating API endpoints
-        if path.startswith("/api/") and method in _MUTATING_METHODS:
-            auth_hdr = request.headers.get("authorization", "")
-            if not auth_hdr.startswith("Bearer "):
-                fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
-                if fetch_site == "cross-site":
-                    return JSONResponse(
-                        status_code=403,
-                        content={"detail": "Requisição cross-site bloqueada."},
+                if not allowed:
+                    log_event(
+                        FRONT_LOGGER,
+                        logging.WARNING,
+                        "security.rate_limited",
+                        "Rate limit exceeded",
+                        method=method,
+                        path=path,
+                        retry_after=retry_after,
                     )
-                origin = request.headers.get("origin", "").strip()
-                if origin:
-                    origin_host = urlsplit(origin).netloc.lower()
-                    if not origin_host or origin_host not in _allowed_hosts_for_request(request):
-                        return JSONResponse(
-                            status_code=403,
-                            content={"detail": "Origem da requisição não autorizada."},
-                        )
-                has_session_cookie = bool(
-                    request.cookies.get(SESSION_COOKIE_NAME)
-                    or request.cookies.get(LEGACY_SESSION_COOKIE_NAME)
-                )
-                if has_session_cookie:
-                    xrw = request.headers.get("x-requested-with", "").strip().lower()
-                    if xrw != "fetch":
-                        return JSONResponse(
-                            status_code=403,
-                            content={"detail": "Cabeçalho anti-CSRF ausente."},
-                        )
+                    return JSONResponse(
+                        status_code=429,
+                        content={"detail": "Muitas requisições. Aguarde alguns instantes e tente novamente."},
+                        headers={"Retry-After": str(retry_after)},
+                    )
 
-        response = await call_next(request)
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
-        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-        response.headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
-        if active_cfg.cookie_secure:
-            response.headers.setdefault(
-                "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
-            )
-        if path.startswith("/api/"):
-            response.headers["Cache-Control"] = "private, no-store"
-        elif path == "/" or path.startswith("/static/js/") or path.startswith("/static/css/"):
-            response.headers.setdefault("Cache-Control", "no-cache")
-        return response
+            # 2. CSRF defense-in-depth on mutating API endpoints
+            if path.startswith("/api/") and method in _MUTATING_METHODS:
+                auth_hdr = request.headers.get("authorization", "")
+                if not auth_hdr.startswith("Bearer "):
+                    fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+                    if fetch_site == "cross-site":
+                        log_event(
+                            FRONT_LOGGER,
+                            logging.WARNING,
+                            "security.csrf_blocked",
+                            "Blocked cross-site request",
+                            reason="cross_site_fetch",
+                            method=method,
+                            path=path,
+                        )
+                        return JSONResponse(
+                            status_code=403,
+                            content={"detail": "Requisição cross-site bloqueada."},
+                        )
+                    origin = request.headers.get("origin", "").strip()
+                    if origin:
+                        origin_host = urlsplit(origin).netloc.lower()
+                        if not origin_host or origin_host not in _allowed_hosts_for_request(request):
+                            log_event(
+                                FRONT_LOGGER,
+                                logging.WARNING,
+                                "security.csrf_blocked",
+                                "Blocked unauthorized origin",
+                                reason="invalid_origin",
+                                method=method,
+                                path=path,
+                                origin_host=origin_host or "missing",
+                            )
+                            return JSONResponse(
+                                status_code=403,
+                                content={"detail": "Origem da requisição não autorizada."},
+                            )
+                    has_session_cookie = bool(
+                        request.cookies.get(SESSION_COOKIE_NAME)
+                        or request.cookies.get(LEGACY_SESSION_COOKIE_NAME)
+                    )
+                    if has_session_cookie:
+                        xrw = request.headers.get("x-requested-with", "").strip().lower()
+                        if xrw != "fetch":
+                            log_event(
+                                FRONT_LOGGER,
+                                logging.WARNING,
+                                "security.csrf_blocked",
+                                "Blocked request missing anti-CSRF header",
+                                reason="missing_x_requested_with",
+                                method=method,
+                                path=path,
+                            )
+                            return JSONResponse(
+                                status_code=403,
+                                content={"detail": "Cabeçalho anti-CSRF ausente."},
+                            )
+
+            try:
+                response = await call_next(request)
+            except Exception:
+                duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                log_event(
+                    FRONT_LOGGER,
+                    logging.ERROR,
+                    "app.unhandled_exception",
+                    f"Unhandled exception on {method} {path}",
+                    exc_info=True,
+                    method=method,
+                    path=path,
+                    duration_ms=duration_ms,
+                )
+                raise
+
+            response.headers.setdefault("X-Content-Type-Options", "nosniff")
+            response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+            response.headers.setdefault("X-Frame-Options", "DENY")
+            response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin-allow-popups")
+            response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+            response.headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+            if active_cfg.cookie_secure:
+                response.headers.setdefault(
+                    "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+                )
+            if path.startswith("/api/"):
+                response.headers["Cache-Control"] = "private, no-store"
+                duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                if path == "/api/health":
+                    log_level = logging.DEBUG
+                elif response.status_code >= 500:
+                    log_level = logging.ERROR
+                elif response.status_code >= 400:
+                    log_level = logging.WARNING
+                else:
+                    log_level = logging.INFO
+                log_event(
+                    FRONT_LOGGER,
+                    log_level,
+                    "http.request",
+                    f"{method} {path} -> {response.status_code} ({duration_ms}ms)",
+                    method=method,
+                    path=path,
+                    status_code=response.status_code,
+                    duration_ms=duration_ms,
+                )
+            elif path == "/" or path.startswith("/static/js/") or path.startswith("/static/css/"):
+                response.headers.setdefault("Cache-Control", "no-cache")
+            return response
+        finally:
+            reset_trace_context(trace_tokens)
 
     doc_store = store or create_document_store(active_cfg)
     workspace_service = WorkspaceService(doc_store)

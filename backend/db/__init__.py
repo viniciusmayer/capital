@@ -8,6 +8,7 @@ import os
 from backend.config import Settings, settings
 from backend.db.base import DocumentStore
 from backend.db.local_store import LocalDocumentStore
+from backend.logging_config import log_event
 
 logger = logging.getLogger(__name__)
 
@@ -17,11 +18,27 @@ def create_document_store(cfg: Settings | None = None) -> DocumentStore:
     mode = cfg.db_backend
 
     if mode == "local":
+        log_event(
+            logger,
+            logging.INFO,
+            "db.backend_selected",
+            "Using LocalDocumentStore backend",
+            backend="local",
+        )
         return LocalDocumentStore(cfg.local_data_dir)
 
     if mode == "firestore":
         from backend.db.firestore_store import FirestoreStore
 
+        log_event(
+            logger,
+            logging.INFO,
+            "db.backend_selected",
+            "Using Google Cloud Firestore backend",
+            backend="firestore",
+            gcp_project=cfg.gcp_project,
+            firestore_database=cfg.firestore_database,
+        )
         return FirestoreStore(project_id=cfg.gcp_project, database=cfg.firestore_database)
 
     # Auto mode: use Firestore when google-cloud-firestore is installed AND either
@@ -38,12 +55,30 @@ def create_document_store(cfg: Settings | None = None) -> DocumentStore:
             store = FirestoreStore(
                 project_id=cfg.gcp_project, database=cfg.firestore_database
             )
-            logger.info("Using Google Cloud Firestore backend (%s)", cfg.gcp_project)
+            log_event(
+                logger,
+                logging.INFO,
+                "db.backend_selected",
+                "Using Google Cloud Firestore backend",
+                backend="firestore",
+                gcp_project=cfg.gcp_project,
+                firestore_database=cfg.firestore_database,
+            )
             return store
         except Exception as exc:
-            logger.warning(
-                "Firestore unavailable (%s); falling back to LocalDocumentStore.", exc
+            log_event(
+                logger,
+                logging.WARNING,
+                "db.firestore_fallback",
+                "Firestore unavailable; falling back to LocalDocumentStore",
+                error_type=type(exc).__name__,
             )
 
-    logger.info("Using LocalDocumentStore at %s", cfg.local_data_dir)
+    log_event(
+        logger,
+        logging.INFO,
+        "db.backend_selected",
+        "Using LocalDocumentStore backend",
+        backend="local",
+    )
     return LocalDocumentStore(cfg.local_data_dir)

@@ -12,6 +12,7 @@ from fastapi.responses import Response
 
 from backend.api.deps import get_analytics, get_portfolio, get_store, require_auth
 from backend.db.base import DocumentStore
+from backend.logging_config import log_event
 from backend.models import UserInfo
 from backend.services.analytics_engine import (
     AnalyticsEngine,
@@ -67,20 +68,48 @@ async def upload_and_import_xlsx(
             replace_existing=replace_existing,
         )
     except ValueError as exc:
-        logger.warning("XLSX validation rejected for %s: %s", user.email, exc)
+        log_event(
+            logger,
+            logging.WARNING,
+            "data.import_xlsx_failed",
+            "XLSX validation rejected",
+            user_id=user.id,
+            error_type="ValueError",
+            file_size_bytes=len(raw),
+        )
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
-        logger.warning("XLSX import failed for %s: %s", user.email, exc)
+        log_event(
+            logger,
+            logging.WARNING,
+            "data.import_xlsx_failed",
+            "XLSX import failed",
+            user_id=user.id,
+            error_type=type(exc).__name__,
+            file_size_bytes=len(raw),
+        )
         raise HTTPException(
             status_code=422,
             detail="Não foi possível processar a planilha .xlsx. Verifique se o arquivo é válido.",
         ) from exc
+    log_event(
+        logger,
+        logging.INFO,
+        "data.import_xlsx_success",
+        "XLSX spreadsheet imported",
+        user_id=user.id,
+        replace_existing=replace_existing,
+        file_size_bytes=len(raw),
+        accounts_imported=summary.get("accounts_imported"),
+        months_imported=summary.get("months_imported"),
+        yearly_imported=summary.get("yearly_imported"),
+    )
     return {"ok": True, "summary": summary}
 
 
 @router.get("/export/json")
 def export_full_json(
-    _user: UserInfo = Depends(require_auth),
+    user: UserInfo = Depends(require_auth),
     store: DocumentStore = Depends(get_store),
 ):
     payload = {
@@ -92,6 +121,17 @@ def export_full_json(
             store.list_docs(COL_YEARLY), key=lambda x: int(x.get("year", 0))
         ),
     }
+    log_event(
+        logger,
+        logging.INFO,
+        "data.export",
+        "Portfolio exported as JSON",
+        format="json",
+        user_id=user.id,
+        accounts_count=len(payload["accounts"]),
+        months_count=len(payload["monthly_snapshots"]),
+        yearly_count=len(payload["yearly_history"]),
+    )
     return Response(
         content=json.dumps(payload, ensure_ascii=False, indent=2),
         media_type="application/json",
@@ -101,7 +141,7 @@ def export_full_json(
 
 @router.get("/export/csv")
 def export_monthly_matrix_csv(
-    _user: UserInfo = Depends(require_auth),
+    user: UserInfo = Depends(require_auth),
     portfolio: PortfolioService = Depends(get_portfolio),
 ):
     accounts = portfolio.list_accounts(include_inactive=True)
@@ -126,6 +166,16 @@ def export_monthly_matrix_csv(
             row.append("" if val is None else f"{val:.2f}")
         writer.writerow(row)
 
+    log_event(
+        logger,
+        logging.INFO,
+        "data.export",
+        "Portfolio exported as CSV",
+        format="csv",
+        user_id=user.id,
+        accounts_count=len(accounts),
+        months_count=len(snapshots),
+    )
     return Response(
         content=buf.getvalue().encode("utf-8-sig"),
         media_type="text/csv; charset=utf-8",
